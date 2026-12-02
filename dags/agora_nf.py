@@ -146,9 +146,9 @@ def agora_nf_run_dag() -> DAG:
             context: Airflow task context; used to read the tower_conn_id param.
 
         Returns:
-            True once the workflow has SUCCEEDED or ended UNKNOWN, signaling the
-            sensor to stop poking. A FAILED or CANCELLED run fails this task
-            (without retries), which alerts the dev list.
+            True once the workflow has reached a terminal state (success,
+            failure, cancellation or unknown), signaling the sensor to stop
+            poking. generate_message then reports the outcome either way.
         """
         hook = NextflowTowerHook(context["params"]["tower_conn_id"])
         return hook.monitor_workflow_status(run_id)

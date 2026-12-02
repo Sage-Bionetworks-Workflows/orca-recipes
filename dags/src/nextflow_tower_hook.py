@@ -36,7 +36,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Iterable, Optional, TypeVar
 
-from airflow.exceptions import AirflowFailException, AirflowNotFoundException
+from airflow.exceptions import AirflowNotFoundException
 import requests
 from requests.exceptions import HTTPError
 
@@ -883,24 +883,20 @@ class NextflowTowerHook:
         Args:
             workflow_id: Workflow run ID
 
-        Returns:
-            False while the run is in progress, True once it has SUCCEEDED or
-            ended UNKNOWN (finished state, but Tower couldn't confirm the outcome).
+        It only waits: once the run has finished it returns True whatever the
+        outcome, so downstream tasks (e.g. a completion message) still run for a
+        failed or cancelled run and can report or act on the final state.
 
-        Raises:
-            AirflowFailException: If the run ended FAILED or CANCELLED. Retries are
-                skipped since the run can't leave that state.
+        Args:
+            workflow_id: Workflow run ID
+
+        Returns:
+            False while the run is in progress, True once it has finished
+            (SUCCEEDED, FAILED, CANCELLED or UNKNOWN).
         """
         workflow = self.get_workflow(workflow_id)
-        state = workflow.status.state
-        logger.info(f"Current workflow state: {state.value}")
-        if not workflow.status.is_done:
-            return False
-        if state in {WorkflowState.FAILED, WorkflowState.CANCELLED}:
-            raise AirflowFailException(
-                f"Tower workflow run {workflow_id} ended with state {state.value}"
-            )
-        return True
+        logger.info(f"Current workflow state: {workflow.status.state.value}")
+        return workflow.status.is_done
 
     def list_workflows(self, search_filter: str = "") -> list[Workflow]:
         """List workflow runs launched by this hook that match a search filter.

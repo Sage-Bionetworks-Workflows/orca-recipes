@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 from airflow.sdk import BaseHook
 import pytest
-from airflow.exceptions import AirflowFailException, AirflowNotFoundException
+from airflow.exceptions import AirflowNotFoundException
 from requests.exceptions import HTTPError
 
 from src import nextflow_tower_hook
@@ -635,8 +635,11 @@ def test_get_workflow():
     [
         ("SUBMITTED", False),
         ("RUNNING", False),
+        # Every terminal state ends the wait, success or not, so downstream tasks
+        # can report the outcome.
         ("SUCCEEDED", True),
-        # Finished but unconfirmed; treated like success, as in launch_workflow
+        ("FAILED", True),
+        ("CANCELLED", True),
         ("UNKNOWN", True),
     ],
 )
@@ -646,14 +649,6 @@ def test_monitor_workflow_status(state, expected):
     assert hook.monitor_workflow_status("1abc") is expected
     # One request per call: the sensor, not the hook, decides when to check again.
     assert len(hook._client.calls) == 1
-
-
-@pytest.mark.parametrize("state", ["FAILED", "CANCELLED"])
-def test_monitor_workflow_status_fails_without_retry(state):
-    hook = make_hook({"/workflow/1abc": {"workflow": {"id": "1abc", "status": state}}})
-
-    with pytest.raises(AirflowFailException, match=f"1abc ended with state {state}"):
-        hook.monitor_workflow_status("1abc")
 
 
 def test_list_workflows_filters_on_launch_label():

@@ -79,8 +79,8 @@ def genie_nf_validate_dag():
     def monitor_nf_genie_workflow(run_id: str, **context):
         """Poll the Tower workflow until it finishes.
 
-        Returns True once it has SUCCEEDED or ended UNKNOWN. A FAILED or
-        CANCELLED run fails this task (without retries), failing the DAG run.
+        Returns True once the workflow has reached a terminal state (success,
+        failure, cancellation or unknown).
         """
         hook = NextflowTowerHook(context["params"]["tower_conn_id"])
         return hook.monitor_workflow_status(run_id)

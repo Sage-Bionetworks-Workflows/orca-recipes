@@ -494,12 +494,10 @@ Each call checks the run's state once and logs it (`Current workflow state: ...`
 | Tower state | Result | Effect on the sensor |
 | --- | --- | --- |
 | `SUBMITTED`, `RUNNING` | returns `False` | checks again after `poke_interval` |
-| `SUCCEEDED` | returns `True` | passes, so downstream tasks run |
-| `UNKNOWN` (finished, but Tower couldn't confirm the outcome) | returns `True` | passes, matching how `launch_workflow` treats `UNKNOWN` |
-| `FAILED`, `CANCELLED` | raises `AirflowFailException` | fails without retries (the state is final), so the DAG run fails and the DAG's [failure alert](#dag-failure-alerts) fires |
+| `SUCCEEDED`, `FAILED`, `CANCELLED`, `UNKNOWN` | returns `True` | passes, so downstream tasks run |
 
 * **Set polling per DAG on the decorator** - The helper doesn't wait or loop. `poke_interval` (how often to check), `timeout` (how long before giving up) and `mode` belong on each DAG's `@task.sensor`, so they stay visible in the DAG file
-* **Remember that downstream tasks are skipped on failure** - With the default trigger rule, tasks after the sensor (e.g. completion messages) don't run when the workflow fails or is cancelled. Add a [failure alert](#dag-failure-alerts) if someone needs to be alerted
+* **Handle the outcome downstream** - The sensor only waits: it passes for a failed or cancelled run too, so the DAG run doesn't fail on its own. Have a downstream task read the final state with `hook.get_workflow(run_id).status` and act on it, e.g. report it (`is_successful`) like `generate_message` in [dags/agora_nf.py](./dags/agora_nf.py), or raise to fail the DAG run and trigger its [failure alert](#dag-failure-alerts)
 * **Unit test the sensor with a mocked hook** - Patch `NextflowTowerHook.get_workflow` to return each state and call the sensor's `python_callable`. See `test_monitor_agora_workflow_state` in [tests/dags/test_agora_nf.py](./tests/dags/test_agora_nf.py)
 
 See it used in [dags/agora_nf.py](./dags/agora_nf.py) and [dags/genie/genie-nf-validate.py](./dags/genie/genie-nf-validate.py).
