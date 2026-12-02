@@ -71,7 +71,7 @@ MWAA update, so a wrong dependency is slow to fix.
    `mwaa/constraints.txt` if needed). Check it as described in
    [Changing a dependency](#changing-a-dependency-in-requirements-airflowtxt).
 2. In the [eks-stack repo](https://github.com/Sage-Bionetworks-Workflows/eks-stack), open
-   a pull request that sets `orca_recipes_sha` in `deployments/main.tf` to the latest
+   a pull request that sets `orca_recipes_sha` in `deployments/stacks/mwaa/environments.tf` to the latest
    commit of the dependency pull request branch, and merge it. The MWAA stacks only get
    the SHA from eks-stack `main`.
    - The "DPE DEV Managed Airflow" proposed run shows `requirements.txt` changing and the
