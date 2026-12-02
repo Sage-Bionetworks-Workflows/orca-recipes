@@ -71,18 +71,24 @@ MWAA update, so a wrong dependency is slow to fix.
    `mwaa/constraints.txt` if needed). Check it as described in
    [Changing a dependency](#changing-a-dependency-in-requirements-airflowtxt).
 2. In the [eks-stack repo](https://github.com/Sage-Bionetworks-Workflows/eks-stack), open
-   a pull request that sets `mwaa_orca_recipes_sha` in `deployments/main.tf` to the latest
-   commit of the dependency pull request branch, and merge it. The MWAA stacks only get
-   the SHA from eks-stack `main`.
-3. In Spacelift, confirm the dev MWAA stack run only. The update takes 20–30 minutes.
-   Check the `requirements_install_*` log stream in the dev Scheduler log group.
-4. Deploy the DAG pull request to dev and test the DAGs that use the change.
-5. Merge the dependency pull request with a merge commit. Its commit is then on `main`,
-   so the pinned SHA stays valid. If you squash or rebase instead, the merged commit is
-   new: set `mwaa_orca_recipes_sha` to it through another eks-stack pull request and
-   confirm the dev run again.
-6. Confirm the prod MWAA stack run. The prod plan fails while the SHA is not on `main`.
-7. Merge the DAG pull request.
+   a pull request that sets `orca_recipes_sha` in `deployments/stacks/mwaa/environments.tf`
+   to the latest commit of the dependency pull request branch. Do not merge it yet.
+   - The "DPE DEV Managed Airflow" proposed run shows `requirements.txt` changing and the
+     environment updating in place.
+   - The "DPE PROD Managed Airflow" proposed run fails with "is not on main". This is expected.
+3. In Spacelift, promote the dev MWAA proposed run of the eks-stack pull request and confirm
+   it. This applies the branch to dev without merging. Prod cannot be promoted. The update
+   takes 20–30 minutes.
+4. Check the `requirements_install_*` stream of the dev Scheduler
+   log group (called `airflow-synapse-mwaa-dev-Scheduler`) on CloudWatch.
+5. Deploy the DAG pull request to dev and test the DAGs that use the change.
+6. Merge the dependency pull request with a merge commit. Its commits keep their SHAs, so
+   the pinned SHA is now on `main`. If you squash or rebase instead, `main` gets a new
+   commit: update `orca_recipes_sha` in the same eks-stack pull request to that commit, then
+   promote and confirm the dev run again.
+7. Merge the eks-stack pull request. The dev tracked run has no changes. Confirm the prod
+   tracked run, which installs the dependencies on prod.
+8. Merge the DAG pull request.
 
 ## How dependencies are installed
 
