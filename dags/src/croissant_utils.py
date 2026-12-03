@@ -109,8 +109,8 @@ class FileSummary(NamedTuple):
     file_name: str|None
 
 def construct_distribution_section_for_files(
-    files_attached_to_dataset: List["FileSummary"], file_md5_and_types: DataFrame
-) -> List[Dict[str, str]]:
+    files_attached_to_dataset: list["FileSummary"], file_md5_and_types: DataFrame
+) -> list[dict[str, str]]:
     """
     Construct the distribution section for the files attached to the dataset. A
     `FileObject` is created for each file, using the md5 checksum and content
@@ -120,10 +120,12 @@ def construct_distribution_section_for_files(
     DataFrame; this function only reads from it.
 
     Arguments:
-        files_attached_to_dataset: The list of files attached to the dataset.
-        file_md5_and_types: A DataFrame with columns `ID`, `CONTENTMD5`, and
-            `CONTENT_TYPE` for the files. May be empty when no md5 data was
-            available in Snowflake.
+        files_attached_to_dataset: One `FileSummary` for each file in the dataset.
+        file_md5_and_types: The Snowflake results, with one row per file. Its
+            columns are `ID` (the Synapse ID as a number, without "syn"),
+            `CONTENTMD5` and `CONTENT_TYPE`. It can be empty, and files that
+            have no row get no `md5`. A missing or `NOT_SET` content type is
+            guessed from the file name.
 
     Returns:
         The distribution section for the files attached to the dataset.
@@ -171,7 +173,7 @@ def construct_distribution_section_for_files(
         distribution_files.append(file_object)
     return distribution_files
 
-def construct_record_set_section_for_files(annotation_keys: set) -> Dict[str, str]:
+def construct_record_set_section_for_files(annotation_keys: set[str]) -> dict[str, str]:
     """
     Construct the record set section for the files attached to the dataset. This is used
     to extract the keys from the annotations of the files and create a Field for each
@@ -356,10 +358,10 @@ def build_croissant_metadata(
     dataset: Entity,
     dataset_id: str,
     dataset_version: int,
-    files_attached_to_dataset: List["FileSummary"],
-    annotation_keys: set,
+    files_attached_to_dataset: list["FileSummary"],
+    annotation_keys: set[str],
     file_md5_and_types: DataFrame,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Build a complete Croissant JSON-LD document for a single dataset from
     already-fetched inputs. No I/O is performed here — the caller supplies the
