@@ -68,6 +68,8 @@ from typing import Any, Dict, List
 from urllib.parse import quote_plus
 import resource
 import psutil
+import logging
+
 
 from airflow.sdk import Param, Variable, dag, task
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
@@ -98,6 +100,8 @@ from src.environment import ENVIRONMENT, by_environment
 from src.synapse_alerts import synapse_failure_callback
 from src.synapse_hook import SynapseHook
 from src.utils import validate_aws_credentials, validate_required_secrets
+
+logging.getLogger("snowflake.connector").setLevel(logging.WARNING)
 
 def log_memory(files_loaded: int) -> None:
     """Log this task's memory, so a run can be compared before and after a change."""
@@ -828,7 +832,7 @@ def dataset_to_croissant() -> None:
                         f"No datasets found for dataset collection {dataset_collection}")
                     return results
                 dataset_items = dataset_collection_entity.get("datasetItems")
-                otel_logger.info(dataset_items)
+                otel_logger.info(f"Dataset collection {dataset_collection} has {len(dataset_items)} datasets")
                 for dataset_item in dataset_items:
                     syn_id = dataset_item["entityId"]
                     version_number = dataset_item["versionNumber"]
@@ -1058,7 +1062,8 @@ def dataset_to_croissant() -> None:
             file_ids_and_versions_attached_to_dataset.sort(
                 key=lambda x: x["file_id"])
 
-            otel_logger.info(file_ids_and_versions_attached_to_dataset)
+            otel_logger.info(
+                f"Dataset {dataset_id}.{dataset_version} has {len(file_ids_and_versions_attached_to_dataset)} files")
             files_attached_to_dataset, annotation_keys = get_file_summary_instances(
                 synapse_files=file_ids_and_versions_attached_to_dataset, syn_client=syn_client)
 
