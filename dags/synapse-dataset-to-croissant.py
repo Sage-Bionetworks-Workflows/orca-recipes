@@ -64,8 +64,10 @@ from datetime import datetime
 from io import BytesIO
 from logging import NOTSET, Logger, LogRecord, getLogger
 from types import MethodType
-from typing import Any, Dict, List, NamedTuple
+from typing import Any, Dict, List
 from urllib.parse import quote_plus
+import resource
+import psutil
 
 from airflow.sdk import Param, Variable, dag, task
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
@@ -91,13 +93,11 @@ from synapseclient.core.exceptions import (SynapseAuthenticationError,
                                            SynapseHTTPError)
 from synapseclient.core.retry import with_retry
 from synapseclient.models import File
-from src.croissant_utils import build_croissant_metadata
+from src.croissant_utils import build_croissant_metadata, FileSummary
 from src.environment import ENVIRONMENT, by_environment
 from src.synapse_alerts import synapse_failure_callback
 from src.synapse_hook import SynapseHook
 from src.utils import validate_aws_credentials, validate_required_secrets
-import resource
-import psutil
 
 def log_memory(files_loaded: int) -> None:
     """Log this task's memory, so a run can be compared before and after a change."""
@@ -156,13 +156,6 @@ DATASET_ID_VERSION_PATTERN = r"_syn\d+\.\d+_"
 # Regular expression to match `_datasetCollection_{dataset_collection}_`
 DATASET_COLLECTION_PATTERN = r"_datasetCollection_syn\d+_"
 
-class FileSummary(NamedTuple):
-    """The fields croissant_utils reads from each file."""
-    id: str
-    version_number: int
-    name: str
-    description: str|None
-    file_name: str|None
 
 def set_up_tracing() -> Tracer:
     """
@@ -338,13 +331,13 @@ def create_syn_client() -> Synapse:
     """
     syn_client: Synapse = Synapse(skip_checks=True)
     syn_client._rest_call = MethodType(_rest_call_replacement, syn_client)
+    # The logger is shared by every client; addFilter skips a filter it already has
+    syn_client.logger.addFilter(drop_anonymous_credentials_warning)
     assert syn_client.credentials is None, "Synapse client is not logged out"
     return syn_client
 
 
-def get_file_instances(
-    synapse_files: List[Dict[str, str]], syn_client: Synapse
-) -> List[File]:
+def get_file_summary_instances(synapse_files: List[Dict[str, str]], syn_client: Synapse):
     """
     Get the file instances for the given list of files.
 
@@ -353,14 +346,24 @@ def get_file_instances(
         syn_client: The Synapse client to use to get the file instances.
 
     Returns:
-        The list of file instances.
+        A tuple containing:
+        - The list of file summary instances.
+        - The set of annotation keys encountered across all files.
     """
-    file_metadata: List[File] = []
+    file_metadata: List[FileSummary] = []
+    annotation_keys = set()
     for synapse_file in synapse_files:
         try:
             file_instance = File(id=synapse_file.get(
                 "file_id"), version_number=synapse_file.get("file_version"), download_file=False).get(synapse_client=syn_client)
-            file_metadata.append(file_instance)
+            annotation_keys.update(file_instance.annotations)
+            file_metadata.append(FileSummary(
+                id=file_instance.id,
+                version_number=file_instance.version_number,
+                name=file_instance.name,
+                description=file_instance.description,
+                file_name=file_instance.file_handle.file_name if file_instance.file_handle else None,
+            ))
             if len(file_metadata) % 250 == 0:
                 log_memory(len(file_metadata))
         except SynapseHTTPError as ex:
@@ -376,7 +379,7 @@ def get_file_instances(
             else:
                 raise ex
     log_memory(len(file_metadata))
-    return file_metadata
+    return file_metadata, annotation_keys
 
 def query_snowflake_for_file_md5_and_types(files_attached_to_dataset: List[File], **context) -> DataFrame:
     """
@@ -395,7 +398,6 @@ def query_snowflake_for_file_md5_and_types(files_attached_to_dataset: List[File]
     ids_of_files = []
     id_and_version_pairs = []
     for file in files_attached_to_dataset:
-        file: File = file
         modified_file_id = int(file.id.replace("syn", ""))
         ids_of_files.append(modified_file_id)
         id_and_version_pairs.append(modified_file_id)
@@ -1057,7 +1059,7 @@ def dataset_to_croissant() -> None:
                 key=lambda x: x["file_id"])
 
             otel_logger.info(file_ids_and_versions_attached_to_dataset)
-            files_attached_to_dataset: List[File] = get_file_instances(
+            files_attached_to_dataset, annotation_keys = get_file_summary_instances(
                 synapse_files=file_ids_and_versions_attached_to_dataset, syn_client=syn_client)
 
             if not files_attached_to_dataset:
@@ -1076,6 +1078,7 @@ def dataset_to_croissant() -> None:
                 dataset_id=dataset_id,
                 dataset_version=dataset_version,
                 files_attached_to_dataset=files_attached_to_dataset,
+                annotation_keys=annotation_keys,
                 file_md5_and_types=file_md5_and_types,
             )
 

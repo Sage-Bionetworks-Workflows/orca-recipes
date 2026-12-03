@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Union
 from pandas import DataFrame
 from synapseclient import Entity
 from synapseclient.core.utils import delete_none_keys
-from synapseclient.models import File
+from typing import NamedTuple
 
 # Static mapping of Data Use Ontology (DUO) term codes to their human-readable
 # labels. Sourced from the EBI Ontology Lookup Service:
@@ -100,9 +100,16 @@ CROISSANT_CONTEXT = {
     "value": "cr:value",
 }
 
+class FileSummary(NamedTuple):
+    """The fields croissant_utils reads from each file."""
+    id: str
+    version_number: int
+    name: str
+    description: str|None
+    file_name: str|None
 
 def construct_distribution_section_for_files(
-    files_attached_to_dataset: List[File], file_md5_and_types: DataFrame
+    files_attached_to_dataset: List["FileSummary"], file_md5_and_types: DataFrame
 ) -> List[Dict[str, str]]:
     """
     Construct the distribution section for the files attached to the dataset. A
@@ -124,7 +131,7 @@ def construct_distribution_section_for_files(
     distribution_files = []
 
     for file in files_attached_to_dataset:
-        file: File = file
+        file: FileSummary = file
         file_content_type = None
         if not file_md5_and_types.empty and int(file.id.replace("syn", "")) in file_md5_and_types["ID"].values:
             file_md5 = file_md5_and_types.loc[file_md5_and_types["ID"] == int(
@@ -136,9 +143,9 @@ def construct_distribution_section_for_files(
             file_md5 = "unknown_md5"
 
         if not file_content_type or file_content_type == "NOT_SET":
-            if file.file_handle and file.file_handle.file_name:
+            if file.file_name:
                 file_content_type = mimetypes.guess_type(
-                    file.file_handle.file_name, strict=False)[0]
+                    file.file_name, strict=False)[0]
             else:
                 file_content_type = mimetypes.guess_type(
                     file.name, strict=False)[0]
@@ -164,26 +171,22 @@ def construct_distribution_section_for_files(
         distribution_files.append(file_object)
     return distribution_files
 
-
-def construct_record_set_section_for_files(files_attached_to_dataset: List[File]) -> Dict[str, str]:
+def construct_record_set_section_for_files(annotation_keys: set) -> Dict[str, str]:
     """
     Construct the record set section for the files attached to the dataset. This is used
     to extract the keys from the annotations of the files and create a Field for each
     key.
 
     Arguments:
-        files_attached_to_dataset: The list of files attached to the dataset.
+        annotation_keys: The set of annotation keys extracted from the files attached to the dataset.
 
     Returns:
         The record set section for the files attached to the dataset.
     """
     unique_annotation_keys = set()
 
-    for file in files_attached_to_dataset:
-        file: File = file
-        file_annotations = file.annotations.keys()
-        for key in file_annotations:
-            unique_annotation_keys.add(key)
+    for key in annotation_keys:
+        unique_annotation_keys.add(key)
 
     metadata_fields = []
     # Sort the set of unique_annotation_keys ignoring case, but keep the case in the result
@@ -211,7 +214,6 @@ def construct_record_set_section_for_files(files_attached_to_dataset: List[File]
         "description": "Metadata for the dataset",
         "field": metadata_fields
     }
-
 
 def construct_bibtex_citation(dataset: Entity, dataset_id: str, dataset_version: str) -> str:
     """
@@ -354,7 +356,8 @@ def build_croissant_metadata(
     dataset: Entity,
     dataset_id: str,
     dataset_version: int,
-    files_attached_to_dataset: List[File],
+    files_attached_to_dataset: List["FileSummary"],
+    annotation_keys: set,
     file_md5_and_types: DataFrame,
 ) -> Dict[str, Any]:
     """
@@ -387,8 +390,7 @@ def build_croissant_metadata(
         "encodingFormat": "text/csv",
     }] + construct_distribution_section_for_files(files_attached_to_dataset, file_md5_and_types)
 
-    record_set = construct_record_set_section_for_files(
-        files_attached_to_dataset=files_attached_to_dataset)
+    record_set = construct_record_set_section_for_files(annotation_keys)
 
     croissant_file = {
         "@context": CROISSANT_CONTEXT,
