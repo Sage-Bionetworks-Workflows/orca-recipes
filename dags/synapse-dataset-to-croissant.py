@@ -62,9 +62,9 @@ import re
 import tempfile
 from datetime import datetime
 from io import BytesIO
-from logging import NOTSET, Logger, getLogger
+from logging import NOTSET, Logger, LogRecord, getLogger
 from types import MethodType
-from typing import Any, Dict, List
+from typing import Any, Dict, List, NamedTuple
 from urllib.parse import quote_plus
 
 from airflow.sdk import Param, Variable, dag, task
@@ -96,6 +96,15 @@ from src.environment import ENVIRONMENT, by_environment
 from src.synapse_alerts import synapse_failure_callback
 from src.synapse_hook import SynapseHook
 from src.utils import validate_aws_credentials, validate_required_secrets
+import resource
+import psutil
+
+def log_memory(files_loaded: int) -> None:
+    """Log this task's memory, so a run can be compared before and after a change."""
+    rss = psutil.Process().memory_info().rss / 1024**2
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024  # KB on Linux
+    otel_logger.info(f"Loaded {files_loaded} files; RSS {rss:.0f} MB; peak {peak:.0f} MB")
+
 
 dag_params = {
     "snowflake_developer_service_conn": Param("SNOWFLAKE_DEVELOPER_SERVICE_RAW_CONN", type="string"),
@@ -147,6 +156,13 @@ DATASET_ID_VERSION_PATTERN = r"_syn\d+\.\d+_"
 # Regular expression to match `_datasetCollection_{dataset_collection}_`
 DATASET_COLLECTION_PATTERN = r"_datasetCollection_syn\d+_"
 
+class FileSummary(NamedTuple):
+    """The fields croissant_utils reads from each file."""
+    id: str
+    version_number: int
+    name: str
+    description: str|None
+    file_name: str|None
 
 def set_up_tracing() -> Tracer:
     """
@@ -295,6 +311,24 @@ def _rest_call_replacement(
     return response
 
 
+def drop_anonymous_credentials_warning(record: LogRecord) -> bool:
+    """
+    Logging filter that drops synapseclient's "You have not provided valid
+    credentials" warning.
+
+    synapseclient logs it for every file with an unmet access requirement that is
+    fetched without logging in. The client here is anonymous on purpose, and the
+    file's metadata is still returned, so the warning is noise.
+
+    Arguments:
+        record: The log record to check.
+
+    Returns:
+        False for the anonymous credentials warning, True for any other record.
+    """
+    return "You have not provided valid credentials" not in record.getMessage()
+
+
 def create_syn_client() -> Synapse:
     """
     Create a Synapse client that can be used to query Synapse.
@@ -327,6 +361,8 @@ def get_file_instances(
             file_instance = File(id=synapse_file.get(
                 "file_id"), version_number=synapse_file.get("file_version"), download_file=False).get(synapse_client=syn_client)
             file_metadata.append(file_instance)
+            if len(file_metadata) % 250 == 0:
+                log_memory(len(file_metadata))
         except SynapseHTTPError as ex:
             if "404 Client Error" in str(ex):
                 otel_logger.warning(
@@ -339,8 +375,8 @@ def get_file_instances(
                     f"File {synapse_file.get('file_id')} is not anonymously accessible.")
             else:
                 raise ex
+    log_memory(len(file_metadata))
     return file_metadata
-
 
 def query_snowflake_for_file_md5_and_types(files_attached_to_dataset: List[File], **context) -> DataFrame:
     """
@@ -756,7 +792,8 @@ def dataset_to_croissant() -> None:
         otel_tracer.span_processor.force_flush()
         return result
 
-    @task
+    # Label each mapped instance in the UI with its collection instead of its map index
+    @task(map_index_template="{{ task.op_kwargs['dataset_collection'] }}")
     def query_synapse_dataset_collection_for_datasets(
         root_carrier_context: Dict, dataset_collection: str, **context
     ) -> List[Dict[str, str]]:
@@ -950,7 +987,8 @@ def dataset_to_croissant() -> None:
             otel_logger.handlers[0].flush()
             return None
 
-    @task
+    # Label each mapped instance in the UI with its dataset, e.g. syn12345.3
+    @task(map_index_template="{{ task.op_kwargs['dataset_id'] }}.{{ task.op_kwargs['dataset_version'] }}")
     def query_and_push_croissant_file(root_carrier_context: Dict, dataset_id: str, dataset_version: int, dataset_collection: str, **context) -> None:
         """
         Query the Snowflake database for the dataset in order to perform the Croissant
