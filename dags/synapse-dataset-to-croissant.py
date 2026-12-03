@@ -95,7 +95,7 @@ from synapseclient.core.exceptions import (SynapseAuthenticationError,
                                            SynapseHTTPError)
 from synapseclient.core.retry import with_retry
 from synapseclient.models import File
-from src.croissant_utils import build_croissant_metadata, FileSummary
+from src.croissant_utils import build_croissant_metadata
 from src.environment import ENVIRONMENT, by_environment
 from src.synapse_alerts import synapse_failure_callback
 from src.synapse_hook import SynapseHook
@@ -341,7 +341,9 @@ def create_syn_client() -> Synapse:
     return syn_client
 
 
-def get_file_summary_instances(synapse_files: List[Dict[str, str]], syn_client: Synapse):
+def get_file_instances(
+    synapse_files: List[Dict[str, str]], syn_client: Synapse
+) -> List[File]:
     """
     Get the file instances for the given list of files.
 
@@ -350,24 +352,14 @@ def get_file_summary_instances(synapse_files: List[Dict[str, str]], syn_client: 
         syn_client: The Synapse client to use to get the file instances.
 
     Returns:
-        A tuple containing:
-        - The list of file summary instances.
-        - The set of annotation keys encountered across all files.
+        The list of file instances.
     """
-    file_metadata: List[FileSummary] = []
-    annotation_keys = set()
+    file_metadata: List[File] = []
     for synapse_file in synapse_files:
         try:
             file_instance = File(id=synapse_file.get(
                 "file_id"), version_number=synapse_file.get("file_version"), download_file=False).get(synapse_client=syn_client)
-            annotation_keys.update(file_instance.annotations)
-            file_metadata.append(FileSummary(
-                id=file_instance.id,
-                version_number=file_instance.version_number,
-                name=file_instance.name,
-                description=file_instance.description,
-                file_name=file_instance.file_handle.file_name if file_instance.file_handle else None,
-            ))
+            file_metadata.append(file_instance)
             if len(file_metadata) % 250 == 0:
                 log_memory(len(file_metadata))
         except SynapseHTTPError as ex:
@@ -383,7 +375,8 @@ def get_file_summary_instances(synapse_files: List[Dict[str, str]], syn_client: 
             else:
                 raise ex
     log_memory(len(file_metadata))
-    return file_metadata, annotation_keys
+    return file_metadata
+
 
 def query_snowflake_for_file_md5_and_types(files_attached_to_dataset: List[File], **context) -> DataFrame:
     """
@@ -1064,7 +1057,7 @@ def dataset_to_croissant() -> None:
 
             otel_logger.info(
                 f"Dataset {dataset_id}.{dataset_version} has {len(file_ids_and_versions_attached_to_dataset)} files")
-            files_attached_to_dataset, annotation_keys = get_file_summary_instances(
+            files_attached_to_dataset: List[File] = get_file_instances(
                 synapse_files=file_ids_and_versions_attached_to_dataset, syn_client=syn_client)
 
             if not files_attached_to_dataset:
@@ -1083,7 +1076,6 @@ def dataset_to_croissant() -> None:
                 dataset_id=dataset_id,
                 dataset_version=dataset_version,
                 files_attached_to_dataset=files_attached_to_dataset,
-                annotation_keys=annotation_keys,
                 file_md5_and_types=file_md5_and_types,
             )
 

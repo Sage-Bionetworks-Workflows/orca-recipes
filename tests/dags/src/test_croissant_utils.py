@@ -1,12 +1,13 @@
 """Tests for dags/src/croissant_utils.py."""
 
-from typing import Optional
+from typing import Dict, List, Optional
 
 from pandas import DataFrame
 from synapseclient import Entity
+from synapseclient.models import File
+from synapseclient.models.file import FileHandle
 
 from dags.src.croissant_utils import (
-    FileSummary,
     construct_bibtex_citation,
     construct_creators,
     construct_distribution_section_for_files,
@@ -21,14 +22,16 @@ def _make_file(
     name: str,
     version_number: int = 1,
     description: Optional[str] = None,
-    file_name: Optional[str] = None,
-) -> FileSummary:
-    return FileSummary(
+    annotations: Optional[Dict[str, List[str]]] = None,
+    file_handle: Optional[FileHandle] = None,
+) -> File:
+    return File(
         id=file_id,
-        version_number=version_number,
         name=name,
+        version_number=version_number,
         description=description,
-        file_name=file_name,
+        annotations=annotations or {},
+        file_handle=file_handle,
     )
 
 
@@ -87,7 +90,11 @@ class TestConstructDistributionSectionForFiles:
 
     def test_not_set_content_type_falls_back_to_file_handle_name(self) -> None:
         """A 'NOT_SET' content type falls back to guessing from the file handle name."""
-        file = _make_file(file_id="syn123", name="data", file_name="data.json")
+        file = _make_file(
+            file_id="syn123",
+            name="data",
+            file_handle=FileHandle(file_name="data.json"),
+        )
         file_md5_and_types = DataFrame(
             {"ID": [123], "CONTENTMD5": ["abc123"],
                 "CONTENT_TYPE": ["NOT_SET"]}
@@ -101,10 +108,10 @@ class TestConstructDistributionSectionForFiles:
         assert result[0]["encodingFormat"] == "application/json"
 
     def test_falls_back_to_file_name_without_file_handle(self) -> None:
-        """Without a file handle name, the content type is guessed from the file's own name."""
-        file = _make_file(file_id="syn123", name="data.json", file_name=None)
+        """Without a file handle, the content type is guessed from the file's own name."""
+        file = _make_file(file_id="syn123", name="data.json")
 
-        # When there is no file handle name and no Snowflake data
+        # When there is no file handle and no Snowflake data
         result = construct_distribution_section_for_files([file], DataFrame())
 
         # Then the content type is guessed from the file's name
@@ -134,39 +141,23 @@ class TestConstructDistributionSectionForFiles:
 class TestConstructRecordSetSectionForFiles:
     """Tests for construct_record_set_section_for_files."""
 
-    def test_annotation_keys_sorted_case_insensitively(self) -> None:
-        """Annotation keys are sorted ignoring case, with their case preserved."""
-        # When building the record set from the annotation keys of the files
-        result = construct_record_set_section_for_files({"Zebra", "apple"})
+    def test_collects_unique_annotation_keys_sorted_case_insensitively(self) -> None:
+        """Annotation keys across files are deduplicated and sorted ignoring case."""
+        file_a = _make_file(file_id="syn1", name="a", annotations={"Zebra": ["1"]})
+        file_b = _make_file(file_id="syn2", name="b", annotations={
+                            "apple": ["2"], "Zebra": ["3"]})
 
-        # Then there is one field per key, sorted case-insensitively, case preserved
+        # When building the record set for files with overlapping annotation keys
+        result = construct_record_set_section_for_files([file_a, file_b])
+
+        # Then each unique key appears once, sorted case-insensitively, case preserved
         field_names = [field["name"] for field in result["field"]]
         assert field_names == ["apple", "Zebra"]
 
-    def test_field_describes_metadata_column(self) -> None:
-        """Each field extracts its key's column from the metadata FileObject."""
-        # When building the record set for a single annotation key
-        result = construct_record_set_section_for_files({"species"})
-
-        # Then the field reads the "species" column of the metadata file
-        assert result["field"] == [
-            {
-                "@type": "cr:Field",
-                "@id": "metadata/species",
-                "name": "species",
-                "description": "",
-                "dataType": "sc:Text",
-                "source": {
-                    "fileObject": {"@id": "metadata"},
-                    "extract": {"column": "species"},
-                },
-            }
-        ]
-
-    def test_no_annotation_keys_produces_empty_field_list(self) -> None:
-        """No annotation keys means an empty field list."""
-        # When the files have no annotations
-        result = construct_record_set_section_for_files(set())
+    def test_no_files_produces_empty_field_list(self) -> None:
+        """No files attached means an empty field list."""
+        # When there are no files to derive fields from
+        result = construct_record_set_section_for_files([])
 
         # Then the record set has no fields
         assert not result["field"]
@@ -329,17 +320,14 @@ class TestBuildCroissantMetadata:
             dataset_id="syn999",
             dataset_version=1,
             files_attached_to_dataset=[file],
-            annotation_keys={"species"},
             file_md5_and_types=DataFrame(),
         )
 
-        # Then the context is set, the distribution starts with the metadata
-        # FileObject followed by the per-file entries, and the record set has a
-        # field for each annotation key
+        # Then the context is set and the distribution starts with the metadata
+        # FileObject followed by the per-file entries
         assert result["@context"]["cr"] == "http://mlcommons.org/croissant/"
         assert result["distribution"][0]["@id"] == "metadata"
         assert result["distribution"][1]["@id"] == "syn123.1"
-        assert [field["name"] for field in result["recordSet"]["field"]] == ["species"]
 
     def test_missing_optional_fields_are_dropped(self) -> None:
         """Optional dataset properties that are absent do not appear in the output at all."""
@@ -352,7 +340,6 @@ class TestBuildCroissantMetadata:
             dataset_id="syn999",
             dataset_version=1,
             files_attached_to_dataset=[],
-            annotation_keys=set(),
             file_md5_and_types=DataFrame(),
         )
 
@@ -371,7 +358,6 @@ class TestBuildCroissantMetadata:
             dataset_id="syn999",
             dataset_version=1,
             files_attached_to_dataset=[],
-            annotation_keys=set(),
             file_md5_and_types=DataFrame(),
         )
 
