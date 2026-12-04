@@ -62,10 +62,14 @@ import re
 import tempfile
 from datetime import datetime
 from io import BytesIO
-from logging import NOTSET, Logger, getLogger
+from logging import NOTSET, Logger, LogRecord, getLogger
 from types import MethodType
 from typing import Any, Dict, List
 from urllib.parse import quote_plus
+import resource
+import psutil
+import logging
+
 
 from airflow.sdk import Param, Variable, dag, task
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
@@ -91,11 +95,20 @@ from synapseclient.core.exceptions import (SynapseAuthenticationError,
                                            SynapseHTTPError)
 from synapseclient.core.retry import with_retry
 from synapseclient.models import File
-from src.croissant_utils import build_croissant_metadata
+from src.croissant_utils import build_croissant_metadata, FileSummary
 from src.environment import ENVIRONMENT, by_environment
 from src.synapse_alerts import synapse_failure_callback
 from src.synapse_hook import SynapseHook
 from src.utils import validate_aws_credentials, validate_required_secrets
+
+logging.getLogger("snowflake.connector").setLevel(logging.WARNING)
+
+def log_memory(files_loaded: int) -> None:
+    """Log this task's memory, so a run can be compared before and after a change."""
+    rss = psutil.Process().memory_info().rss / 1024**2
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024  # KB on Linux
+    otel_logger.info(f"Loaded {files_loaded} files; RSS {rss:.0f} MB; peak {peak:.0f} MB")
+
 
 dag_params = {
     "snowflake_developer_service_conn": Param("SNOWFLAKE_DEVELOPER_SERVICE_RAW_CONN", type="string"),
@@ -295,6 +308,24 @@ def _rest_call_replacement(
     return response
 
 
+def drop_anonymous_credentials_warning(record: LogRecord) -> bool:
+    """
+    Logging filter that drops synapseclient's "You have not provided valid
+    credentials" warning.
+
+    synapseclient logs it for every file with an unmet access requirement that is
+    fetched without logging in. The client here is anonymous on purpose, and the
+    file's metadata is still returned, so the warning is noise.
+
+    Arguments:
+        record: The log record to check.
+
+    Returns:
+        False for the anonymous credentials warning, True for any other record.
+    """
+    return "You have not provided valid credentials" not in record.getMessage()
+
+
 def create_syn_client() -> Synapse:
     """
     Create a Synapse client that can be used to query Synapse.
@@ -304,29 +335,50 @@ def create_syn_client() -> Synapse:
     """
     syn_client: Synapse = Synapse(skip_checks=True)
     syn_client._rest_call = MethodType(_rest_call_replacement, syn_client)
+    # The logger is shared by every client; addFilter skips a filter it already has
+    syn_client.logger.addFilter(drop_anonymous_credentials_warning)
     assert syn_client.credentials is None, "Synapse client is not logged out"
     return syn_client
 
 
-def get_file_instances(
-    synapse_files: List[Dict[str, str]], syn_client: Synapse
-) -> List[File]:
+def get_file_summaries_and_annotation_keys(
+    synapse_files: list[dict[str, str]], syn_client: Synapse
+) -> tuple[list[FileSummary], set[str]]:
     """
-    Get the file instances for the given list of files.
+    Fetch each file from Synapse and keep only what the croissant file needs: a
+    `FileSummary` per file and the annotation keys across all files.
+
+    This avoids running out of memory on large datasets. Each `File` object
+    holds about 30 KB (mostly its annotations), so keeping all ~8,000 files of
+    the largest dataset used hundreds of MB. A `FileSummary` is under 1 KB.
 
     Arguments:
-        synapse_files: The list of files to get the file instances for.
-        syn_client: The Synapse client to use to get the file instances.
+        synapse_files: The files to fetch, each a dict with `file_id` and
+            `file_version`.
+        syn_client: The anonymous Synapse client to fetch the files with.
 
     Returns:
-        The list of file instances.
+        A tuple of:
+        - One `FileSummary` for each file that could be fetched. Files that are
+          not found or not anonymously accessible are skipped with a warning.
+        - The set of annotation keys found across all of those files.
     """
-    file_metadata: List[File] = []
+    file_metadata: List[FileSummary] = []
+    annotation_keys = set()
     for synapse_file in synapse_files:
         try:
             file_instance = File(id=synapse_file.get(
                 "file_id"), version_number=synapse_file.get("file_version"), download_file=False).get(synapse_client=syn_client)
-            file_metadata.append(file_instance)
+            annotation_keys.update(file_instance.annotations)
+            file_metadata.append(FileSummary(
+                id=file_instance.id,
+                version_number=file_instance.version_number,
+                name=file_instance.name,
+                description=file_instance.description,
+                file_name=file_instance.file_handle.file_name if file_instance.file_handle else None,
+            ))
+            if len(file_metadata) % 250 == 0:
+                log_memory(len(file_metadata))
         except SynapseHTTPError as ex:
             if "404 Client Error" in str(ex):
                 otel_logger.warning(
@@ -339,8 +391,8 @@ def get_file_instances(
                     f"File {synapse_file.get('file_id')} is not anonymously accessible.")
             else:
                 raise ex
-    return file_metadata
-
+    log_memory(len(file_metadata))
+    return file_metadata, annotation_keys
 
 def query_snowflake_for_file_md5_and_types(files_attached_to_dataset: List[File], **context) -> DataFrame:
     """
@@ -359,7 +411,6 @@ def query_snowflake_for_file_md5_and_types(files_attached_to_dataset: List[File]
     ids_of_files = []
     id_and_version_pairs = []
     for file in files_attached_to_dataset:
-        file: File = file
         modified_file_id = int(file.id.replace("syn", ""))
         ids_of_files.append(modified_file_id)
         id_and_version_pairs.append(modified_file_id)
@@ -756,7 +807,8 @@ def dataset_to_croissant() -> None:
         otel_tracer.span_processor.force_flush()
         return result
 
-    @task
+    # Label each mapped instance in the UI with its collection instead of its map index
+    @task(map_index_template="{{ task.op_kwargs['dataset_collection'] }}")
     def query_synapse_dataset_collection_for_datasets(
         root_carrier_context: Dict, dataset_collection: str, **context
     ) -> List[Dict[str, str]]:
@@ -789,7 +841,7 @@ def dataset_to_croissant() -> None:
                         f"No datasets found for dataset collection {dataset_collection}")
                     return results
                 dataset_items = dataset_collection_entity.get("datasetItems")
-                otel_logger.info(dataset_items)
+                otel_logger.info(f"Dataset collection {dataset_collection} has {len(dataset_items)} datasets")
                 for dataset_item in dataset_items:
                     syn_id = dataset_item["entityId"]
                     version_number = dataset_item["versionNumber"]
@@ -950,7 +1002,8 @@ def dataset_to_croissant() -> None:
             otel_logger.handlers[0].flush()
             return None
 
-    @task
+    # Label each mapped instance in the UI with its dataset, e.g. syn12345.3
+    @task(map_index_template="{{ task.op_kwargs['dataset_id'] }}.{{ task.op_kwargs['dataset_version'] }}")
     def query_and_push_croissant_file(root_carrier_context: Dict, dataset_id: str, dataset_version: int, dataset_collection: str, **context) -> None:
         """
         Query the Snowflake database for the dataset in order to perform the Croissant
@@ -1018,8 +1071,9 @@ def dataset_to_croissant() -> None:
             file_ids_and_versions_attached_to_dataset.sort(
                 key=lambda x: x["file_id"])
 
-            otel_logger.info(file_ids_and_versions_attached_to_dataset)
-            files_attached_to_dataset: List[File] = get_file_instances(
+            otel_logger.info(
+                f"Dataset {dataset_id}.{dataset_version} has {len(file_ids_and_versions_attached_to_dataset)} files")
+            files_attached_to_dataset, annotation_keys = get_file_summaries_and_annotation_keys(
                 synapse_files=file_ids_and_versions_attached_to_dataset, syn_client=syn_client)
 
             if not files_attached_to_dataset:
@@ -1038,6 +1092,7 @@ def dataset_to_croissant() -> None:
                 dataset_id=dataset_id,
                 dataset_version=dataset_version,
                 files_attached_to_dataset=files_attached_to_dataset,
+                annotation_keys=annotation_keys,
                 file_md5_and_types=file_md5_and_types,
             )
 
