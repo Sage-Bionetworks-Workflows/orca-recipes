@@ -341,7 +341,9 @@ def create_syn_client() -> Synapse:
     return syn_client
 
 
-def get_file_summary_instances(synapse_files: List[Dict[str, str]], syn_client: Synapse):
+def get_file_summaries_and_annotation_keys(
+    synapse_files: list[dict[str, str]], syn_client: Synapse
+) -> tuple[list[FileSummary], set[str]]:
     """
     Fetch each file from Synapse and keep only what the croissant file needs: a
     `FileSummary` per file and the annotation keys across all files.
@@ -1071,7 +1073,7 @@ def dataset_to_croissant() -> None:
 
             otel_logger.info(
                 f"Dataset {dataset_id}.{dataset_version} has {len(file_ids_and_versions_attached_to_dataset)} files")
-            files_attached_to_dataset, annotation_keys = get_file_summary_instances(
+            files_attached_to_dataset, annotation_keys = get_file_summaries_and_annotation_keys(
                 synapse_files=file_ids_and_versions_attached_to_dataset, syn_client=syn_client)
 
             if not files_attached_to_dataset:
