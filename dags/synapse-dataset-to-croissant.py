@@ -343,16 +343,23 @@ def create_syn_client() -> Synapse:
 
 def get_file_summary_instances(synapse_files: List[Dict[str, str]], syn_client: Synapse):
     """
-    Get the file instances for the given list of files.
+    Fetch each file from Synapse and keep only what the croissant file needs: a
+    `FileSummary` per file and the annotation keys across all files.
+
+    This avoids running out of memory on large datasets. Each `File` object
+    holds about 30 KB (mostly its annotations), so keeping all ~8,000 files of
+    the largest dataset used hundreds of MB. A `FileSummary` is under 1 KB.
 
     Arguments:
-        synapse_files: The list of files to get the file instances for.
-        syn_client: The Synapse client to use to get the file instances.
+        synapse_files: The files to fetch, each a dict with `file_id` and
+            `file_version`.
+        syn_client: The anonymous Synapse client to fetch the files with.
 
     Returns:
-        A tuple containing:
-        - The list of file summary instances.
-        - The set of annotation keys encountered across all files.
+        A tuple of:
+        - One `FileSummary` for each file that could be fetched. Files that are
+          not found or not anonymously accessible are skipped with a warning.
+        - The set of annotation keys found across all of those files.
     """
     file_metadata: List[FileSummary] = []
     annotation_keys = set()
