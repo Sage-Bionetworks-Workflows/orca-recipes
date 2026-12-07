@@ -95,7 +95,10 @@ dag_params = {
 }
 
 dag_config = {
-    "schedule": "0 2 * * 1",
+    # Every Monday at 00:00 UTC, two hours before dataset_to_croissant (02:00 UTC).
+    # Both DAGs land on the same 2 GB worker, so running them at the same time
+    # has OOM-killed this task.
+    "schedule": "0 0 * * 1",
     "start_date": datetime(2025, 2, 1),
     "catchup": False,
     "default_args": {
@@ -617,6 +620,7 @@ def save_minimal_jsonld_to_s3() -> None:
         syn_client._rest_call = MethodType(_rest_call_replacement, syn_client)
 
         table = query(f"select * from {SYNAPSE_DATA_CATALOG}", synapse_client=syn_client)
+        otel_logger.info(f"Data catalog {SYNAPSE_DATA_CATALOG} has {len(table)} rows")
 
         push_to_s3 = context["params"]["push_results_to_s3"]
         push_to_synapse = context["params"]["push_links_to_synapse"]
