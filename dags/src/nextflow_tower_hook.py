@@ -883,7 +883,6 @@ class NextflowTowerHook:
         how long to wait (timeout), and whether to free the worker between
         checks (mode="reschedule").
 
-
         Args:
             workflow_id: Workflow run ID
 
