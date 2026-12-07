@@ -44,8 +44,6 @@ from pandas import DataFrame
 from urllib.parse import quote_plus
 import json
 import os
-import resource
-import psutil
 from io import BytesIO
 from typing import Any, Dict, List
 from types import MethodType
@@ -214,15 +212,6 @@ if __name__ == "__main__":
 
 otel_tracer = set_up_tracing()
 otel_logger = set_up_logging()
-
-
-def log_memory(datasets_processed: int) -> None:
-    """Log this task's memory, so a run can be compared before and after a change."""
-    rss = psutil.Process().memory_info().rss / 1024**2
-    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024  # KB on Linux
-    otel_logger.info(
-        f"Processed {datasets_processed} datasets; RSS {rss:.0f} MB; peak {peak:.0f} MB")
-
 
 # TODO: Remove this on the next > 4.7.0 release of the Synapse Python Client
 # This is a temporary hack to include the changes from: https://github.com/Sage-Bionetworks/synapsePythonClient/pull/1188
@@ -632,7 +621,6 @@ def save_minimal_jsonld_to_s3() -> None:
 
         table = query(f"select * from {SYNAPSE_DATA_CATALOG}", synapse_client=syn_client)
         otel_logger.info(f"Data catalog {SYNAPSE_DATA_CATALOG} has {len(table)} rows")
-        log_memory(0)
 
         push_to_s3 = context["params"]["push_results_to_s3"]
         push_to_synapse = context["params"]["push_links_to_synapse"]
@@ -692,10 +680,6 @@ def save_minimal_jsonld_to_s3() -> None:
             s3_url = f"https://{context['params']['bucket_name']}.s3.us-east-1.amazonaws.com/{quote_plus(s3_key)}"
             execute_push_to_synapse(push_to_synapse=push_to_synapse, dataset=dataset, dataset_id=dataset_id, s3_url=s3_url, syn_client=syn_client, **context)
 
-            if len(combined_dataset_name_and_id) % 10 == 0:
-                log_memory(len(combined_dataset_name_and_id))
-
-        log_memory(len(combined_dataset_name_and_id))
         return combined_dataset_name_and_id
 
     root_carrier_context = create_root_span()
