@@ -7,7 +7,7 @@ Steps:
    configured params (pipeline, revision, profile, work dir, memory settings,
    optional single `dataset`) and returns the run's `run_id`.
 2. `monitor_nf_agora_workflow`: Polls Tower every `poke_interval` until the run
-   reaches a terminal state (success, failure, or cancellation).
+   reaches a terminal state (success, failure, unknown, or cancellation).
 3. `generate_message`: Builds a summary message from the finished workflow
    (state, dataset, duration, link to the run in Tower's UI).
 4. `post_slack_messages` / `post_email_messages`: Post that summary to Slack
@@ -139,7 +139,7 @@ def agora_nf_run_dag() -> DAG:
 
     @task.sensor(poke_interval=300, timeout=604800, mode="reschedule")
     def monitor_nf_agora_workflow(run_id: str, **context: Any) -> bool:
-        """Poll the Tower workflow until it reaches a terminal state.
+        """Poll the Tower workflow until it finishes.
 
         Args:
             run_id: Tower run ID returned by launch_agora_on_tower.
@@ -147,12 +147,11 @@ def agora_nf_run_dag() -> DAG:
 
         Returns:
             True once the workflow has reached a terminal state (success,
-            failure, or cancellation), signaling the sensor to stop poking.
+            failure, cancellation or unknown), signaling the sensor to stop
+            poking. generate_message then reports the outcome either way.
         """
         hook = NextflowTowerHook(context["params"]["tower_conn_id"])
-        workflow = hook.get_workflow(run_id)
-        print(f"Current workflow state: {workflow.status.state.value}")
-        return workflow.status.is_done
+        return hook.monitor_workflow_status(run_id)
 
     @task
     def generate_message(run_id: str, **context: Any) -> str:

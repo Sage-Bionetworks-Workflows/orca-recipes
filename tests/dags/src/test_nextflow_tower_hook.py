@@ -630,6 +630,27 @@ def test_get_workflow():
     assert hook._client.calls == [("/workflow/1abc", {"workspaceId": WORKSPACE_ID})]
 
 
+@pytest.mark.parametrize(
+    "state, expected",
+    [
+        ("SUBMITTED", False),
+        ("RUNNING", False),
+        # Every terminal state ends the wait, success or not, so downstream tasks
+        # can report the outcome.
+        ("SUCCEEDED", True),
+        ("FAILED", True),
+        ("CANCELLED", True),
+        ("UNKNOWN", True),
+    ],
+)
+def test_monitor_workflow_status(state, expected):
+    hook = make_hook({"/workflow/1abc": {"workflow": {"id": "1abc", "status": state}}})
+
+    assert hook.monitor_workflow_status("1abc") is expected
+    # One request per call: the sensor, not the hook, decides when to check again.
+    assert len(hook._client.calls) == 1
+
+
 def test_list_workflows_filters_on_launch_label():
     hook = make_hook({"/workflow": {"workflows": [{"workflow": {"id": "1"}}]}})
     workflows = hook.list_workflows("runName:foo")
