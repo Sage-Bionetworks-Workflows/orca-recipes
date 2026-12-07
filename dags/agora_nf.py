@@ -7,7 +7,7 @@ Steps:
    configured params (pipeline, revision, profile, work dir, memory settings,
    optional single `dataset`) and returns the run's `run_id`.
 2. `monitor_nf_agora_workflow`: Polls Tower every `poke_interval` until the run
-   reaches a terminal state (success, failure, or cancellation).
+   reaches a terminal state (success, failure, unknown, or cancellation).
 3. `generate_message`: Builds a summary message from the finished workflow
    (state, dataset, duration, link to the run in Tower's UI).
 4. `post_slack_messages` / `post_email_messages`: Post that summary to Slack

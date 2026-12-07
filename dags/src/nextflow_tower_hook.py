@@ -875,17 +875,14 @@ class NextflowTowerHook:
     def monitor_workflow_status(self, workflow_id: str) -> bool:
         """Check a workflow run's state once, for use as an Airflow sensor's poke.
 
-        This doesn't wait or loop: each call makes one request. Call it from a
-        @task.sensor so the DAG decides how often to check (poke_interval),
+        It only waits, once the run has finished it returns True whatever the
+        outcome, so downstream tasks (e.g. a completion message) still run for a
+        failed or cancelled run and can report or act on the final state.
+
+        Call it from a @task.sensor so the DAG decides how often to check (poke_interval),
         how long to wait (timeout), and whether to free the worker between
         checks (mode="reschedule").
 
-        Args:
-            workflow_id: Workflow run ID
-
-        It only waits: once the run has finished it returns True whatever the
-        outcome, so downstream tasks (e.g. a completion message) still run for a
-        failed or cancelled run and can report or act on the final state.
 
         Args:
             workflow_id: Workflow run ID
