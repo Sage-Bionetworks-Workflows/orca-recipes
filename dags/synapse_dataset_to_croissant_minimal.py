@@ -97,7 +97,10 @@ dag_params = {
 }
 
 dag_config = {
-    "schedule": "0 2 * * 1",
+    # Every Monday at 00:00 UTC, two hours before dataset_to_croissant (02:00 UTC).
+    # Both DAGs land on the same 2 GB worker, so running them at the same time
+    # has OOM-killed this task.
+    "schedule": "0 0 * * 1",
     "start_date": datetime(2025, 2, 1),
     "catchup": False,
     "default_args": {

@@ -132,8 +132,9 @@ dag_params = {
 }
 
 dag_config = {
-    # Every Monday
-    "schedule": "0 0 * * 1",
+    # Every Monday at 02:00 UTC, two hours after save_minimal_jsonld_to_s3 (00:00 UTC),
+    # so the two DAGs don't share a worker. Running together has OOM-killed tasks.
+    "schedule": "0 2 * * 1",
     "start_date": datetime(2025, 2, 1),
     "catchup": False,
     "max_active_tasks": 4,
