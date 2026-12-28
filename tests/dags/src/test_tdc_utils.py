@@ -217,13 +217,14 @@ class TestReplaceRows:
         mock_table.return_value.store_rows.assert_called_once()
 
 
+@patch.object(tdc_utils, "query_to_dataframe")
 @patch.object(tdc_utils, "SnowflakeHook")
-def test_run_snowflake_query_lowercases_columns(mock_hook):
-    conn = mock_hook.return_value.get_conn.return_value.__enter__.return_value
-    conn.cursor.return_value.fetch_pandas_all.return_value = pd.DataFrame({"DATASET_ID": [1]})
+def test_run_snowflake_query_lowercases_columns(mock_hook, mock_query):
+    mock_query.return_value = pd.DataFrame({"DATASET_ID": [1]})
 
     df = tdc_utils.run_snowflake_query("conn", "SELECT 1")
 
     mock_hook.assert_called_once_with("conn")
-    conn.cursor.return_value.execute.assert_called_once_with("SELECT 1")
+    conn = mock_hook.return_value.get_conn.return_value.__enter__.return_value
+    mock_query.assert_called_once_with("SELECT 1", conn=conn)
     assert list(df.columns) == ["dataset_id"]

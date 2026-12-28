@@ -1,8 +1,53 @@
+"""Shared helpers for connecting to and querying Snowflake.
+
+Usable both inside Airflow DAGs (pass in the connection from Airflow's
+SnowflakeHook) and in code run locally outside Airflow, which connects with
+local credentials. This module does not import Airflow so that local code can
+use it without Airflow installed.
+
+Inside a DAG, pass in the Airflow-owned connection. It is not closed here
+because Airflow's SnowflakeHook manages it:
+
+    from airflow.providers.snowflake.hooks.snowflake import SnowflakeHook
+    from src.snowflake_utils import query_to_dataframe
+
+    conn = SnowflakeHook(context["params"]["snowflake_conn_id"]).get_conn()
+    df = query_to_dataframe("SELECT ...", conn=conn)
+
+Locally, omit the connection to connect with these environment variables (use
+single quotes when exporting them, so characters like `$` are kept as is). See
+https://sagebionetworks.jira.com/wiki/spaces/DPE/pages/3431628815/Snowflake+Service+Accounts#Pre-requisites
+for how to get the values:
+
+    export SNOWFLAKE_USER='SOME_USER'
+    export SNOWFLAKE_ACCOUNT='SOME_ACCOUNT'
+    export SNOWFLAKE_WAREHOUSE='SOME_WAREHOUSE'
+    export SNOWFLAKE_ROLE='SOME_ROLE'
+    export SNOWFLAKE_PRIVATE_KEY_FILE='SOME_FILE_PATH'
+    export SNOWFLAKE_PRIVATE_KEY_FILE_PWD='SOME_PASSPHRASE'
+
+    df = query_to_dataframe("SELECT ...")  # local connection, closed afterwards
+
+    with get_cursor() as cs:                # or work with the cursor directly
+        cs.execute(...)
+
+    conn = get_connection()                 # or the connection itself
+    try:
+        ...
+    finally:
+        conn.close()
+
+Code that runs both ways takes an optional `conn`, uses
+`get_connection(conn=conn)` or `get_cursor(conn=conn)`, and closes the
+connection only when it created it (`conn is None`). Closing an Airflow-owned
+connection could break other tasks or retries in the same Airflow context.
+"""
+
 from contextlib import contextmanager
 import inspect
 import logging
 import os
-from typing import Iterator, Optional
+from typing import Any, Iterator, Optional
 
 import pandas as pd
 import snowflake.connector
@@ -117,6 +162,32 @@ def get_cursor(
     finally:
         if local_conn is not None:
             local_conn.close()
+
+
+def query_to_dataframe(
+    query: str,
+    params: Optional[Any] = None,
+    conn: Optional[snowflake.connector.SnowflakeConnection] = None,
+) -> pd.DataFrame:
+    """Run a query on Snowflake and return all of its results as a DataFrame.
+
+    The cursor is always closed. The connection is closed only if it was
+    created here (conn is None), see get_cursor.
+
+    Args:
+        query (str): SQL query to run
+        params (Optional[Any], optional): Bind parameters for the query, passed
+            to cursor.execute. Defaults to None.
+        conn (Optional[snowflake.connector.SnowflakeConnection], optional):
+            Snowflake connection, e.g. from Airflow's SnowflakeHook. Defaults to
+            None, which connects with local credentials.
+
+    Returns:
+        pd.DataFrame: the query results, with Snowflake's (uppercase) column names
+    """
+    with get_cursor(conn) as cs:
+        cs.execute(query, params)
+        return cs.fetch_pandas_all()
 
 
 def table_exists(

@@ -22,6 +22,8 @@ from airflow.providers.snowflake.hooks.snowflake import SnowflakeHook
 from synapseclient import Synapse
 from synapseclient.models import Table, query
 
+from src.snowflake_utils import query_to_dataframe
+
 NODE_LATEST = "SYNAPSE_DATA_WAREHOUSE.SYNAPSE.NODE_LATEST"
 GA4_SCREEN_PAGE_VIEWS = "SAGE.GOOGLE_ANALYTICS_AGGREGATE.SCREEN_PAGE_VIEWS"
 SYNAPSE_HOSTNAME = "www.synapse.org"
@@ -262,9 +264,7 @@ def run_snowflake_query(conn_id: str, sql: str) -> pd.DataFrame:
         pd.DataFrame: The query results
     """
     with SnowflakeHook(conn_id).get_conn() as conn:
-        cursor = conn.cursor()
-        cursor.execute(sql)
-        df = cursor.fetch_pandas_all()
+        df = query_to_dataframe(sql, conn=conn)
     df.columns = [column.lower() for column in df.columns]
     return df
 

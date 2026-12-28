@@ -74,6 +74,7 @@ dag_params = {
 }
 
 dag_config = {
+    # Schedule: daily at 18:00 UTC
     "schedule": "0 18 * * *",
     "start_date": datetime(2026, 12, 1),
     "catchup": False,
